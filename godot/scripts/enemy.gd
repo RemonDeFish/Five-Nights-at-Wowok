@@ -7,7 +7,9 @@ class_name Enemy
 const PropShaderUtil := preload("res://scripts/prop_shader_util.gd")
 const EnemyBulletScript := preload("res://scripts/enemy_bullet.gd")
 
-enum St { IDLE, PATROL, INVESTIGATE, CHASE, SEARCH, BLOCKED, STUNNED, SABOTAGE }
+enum St { IDLE, PATROL, INVESTIGATE, CHASE, SEARCH, BLOCKED, STUNNED, SABOTAGE, ASSAULT, PERIMETER }
+
+const RING_ROUTE := ["CornerNE", "CornerSE", "CornerSW", "CornerNW"]
 
 @export_group("Enemy Config & Custom Model")
 @export var freeze_ai: bool = false
@@ -36,6 +38,8 @@ var _bang_voice_cd := 0.0
 var _cur_anim: StringName = &""
 
 var st: int = St.IDLE
+var ring_leg := 0
+var patrol_corner: Vector3
 var world: World
 var nav: AStar3D
 var patrol_ids: PackedInt32Array
@@ -84,13 +88,30 @@ func setup(p_nav: AStar3D, p_patrol: PackedInt32Array, p_gen_id: int, p_player: 
 	player = p_player
 	night = p_night
 	world = p_world if p_world != null else (get_parent() as World)
-	timer = 4.0 if night >= Game.SECRET_NIGHT else (5.0 if Game.is_fps_night(night) else maxf(6.0, 28.0 - float(night) * 4.5))
+	timer = 4.0 if night >= Game.SECRET_NIGHT else maxf(6.0, 28.0 - float(night) * 4.5)
 	sabotage_cd = 26.0 if night >= Game.SECRET_NIGHT else 52.0
 	_armed_pistol = Game.is_fps_night(night)
 	_shoot_cd = 1.6
 	_melee_cd = 0.0
 	_boss_damage_accum = 0.0
 	_setup_pistol_visual(_armed_pistol)
+	if _armed_pistol:
+		global_position = world.get_node("NavWaypoints/WP_Ring_N_Center").global_position
+		_set_ring_leg(0)
+		_set_state(St.PERIMETER)
+		set_collision_layer_value(3, false)
+
+
+func _set_ring_leg(index: int) -> void:
+	ring_leg = index % RING_ROUTE.size()
+	patrol_corner = world.get_node("NavWaypoints/WP_Ring_" + RING_ROUTE[ring_leg]).global_position
+	repath_t = 0.0
+
+
+func assault_office() -> void:
+	repath_t = 0.0
+	set_collision_layer_value(3, true)
+	_set_state(St.ASSAULT)
 
 
 func _ready() -> void:
@@ -262,7 +283,7 @@ func _can_see() -> bool:
 func _on_noise(pos: Vector3, radius: float) -> void:
 	if not is_inside_tree() or is_queued_for_deletion():
 		return
-	if st == St.IDLE or st == St.CHASE or st == St.STUNNED or st == St.BLOCKED:
+	if st in [St.IDLE, St.CHASE, St.STUNNED, St.BLOCKED, St.ASSAULT, St.PERIMETER]:
 		return
 	var flat := Vector2(pos.x - global_position.x, pos.z - global_position.z).length()
 	if flat < radius * (0.9 + float(night) * 0.08):
@@ -446,7 +467,7 @@ func _set_state(s: int) -> void:
 			Game.set_threat(2)
 			if prev != St.CHASE:
 				_speak(true)
-		St.INVESTIGATE, St.SEARCH:
+		St.INVESTIGATE, St.SEARCH, St.ASSAULT:
 			Game.set_threat(1)
 		St.BLOCKED:
 			Game.set_threat(1)
@@ -557,13 +578,13 @@ func _fire_pistol_at_player() -> void:
 	var up_v := right_v.cross(to_target).normalized()
 	var shoot_dir := (to_target + right_v * randf_range(-spread, spread) + up_v * randf_range(-spread * 0.6, spread * 0.6)).normalized()
 
-	var parent := get_tree().current_scene
+	var parent := get_parent()
 	if parent:
 		var bullet := EnemyBulletScript.new()
 		parent.add_child(bullet)
 		bullet.setup(origin, shoot_dir, get_rid())
 
-	if _pistol_muzzle_light:
+	if _pistol_muzzle_light and not Game.reduce_flashing:
 		_pistol_muzzle_light.light_energy = 8.5
 	if _gunshot_sfx:
 		_gunshot_sfx.pitch_scale = randf_range(0.92, 1.08)
@@ -572,7 +593,7 @@ func _fire_pistol_at_player() -> void:
 
 
 func take_gunshot_damage(dmg: float, _is_headshot: bool = false) -> void:
-	if Game.state != Game.S.PLAYING:
+	if Game.state != Game.S.PLAYING or st == St.PERIMETER:
 		return
 	_hit_flash_t = 0.14
 	if face:
@@ -588,7 +609,7 @@ func take_gunshot_damage(dmg: float, _is_headshot: bool = false) -> void:
 	_boss_damage_accum += dmg
 	if _boss_damage_accum >= 72.0:
 		_boss_damage_accum = 0.0
-		timer = 0.85
+		timer = 0.32
 		if hit_voice_sfx and hit_voice_sfx.stream != null and not hit_voice_sfx.playing:
 			hit_voice_sfx.pitch_scale = randf_range(0.94, 1.06)
 			hit_voice_sfx.play()
@@ -624,6 +645,17 @@ func _physics_process(delta: float) -> void:
 	var sp := _speeds()
 	var dist := global_position.distance_to(player.global_position)
 
+	# Patrol independently of noise and line of sight until the last soldier falls.
+	if st == St.PERIMETER:
+		if world.nav_grid_ready:
+			repath_t -= delta
+			if repath_t <= 0.0:
+				_go_to(patrol_corner)
+				repath_t = 1.0
+			if _move_along(delta, sp.x) and global_position.distance_to(patrol_corner) < 1.25:
+				_set_ring_leg(ring_leg + 1)
+		return
+
 	if st != St.STUNNED and st != St.CHASE and st != St.IDLE and _can_see():
 		lost_t = 0.0
 		last_known = player.global_position
@@ -631,6 +663,10 @@ func _physics_process(delta: float) -> void:
 		repath_t = 0.0
 		_set_state(St.CHASE)
 
+	# Keep pressing the office after a lost chase, stagger or blocked door.
+	if _armed_pistol and st in [St.PATROL, St.SEARCH, St.INVESTIGATE]:
+		repath_t = 0.0
+		_set_state(St.ASSAULT)
 	if st == St.PATROL and night >= 4 and sabotage_cd <= 0.0 and generator_nav_id >= 0 and not Game.generator_sabotaged and not Game.power_is_out:
 		sabotage_cd = 34.0 if night >= Game.SECRET_NIGHT else 60.0
 		if night >= Game.SECRET_NIGHT or randf() < 0.45:
@@ -640,10 +676,22 @@ func _physics_process(delta: float) -> void:
 	match st:
 		St.IDLE:
 			_animate_rig(delta, 0.0)
+			if _armed_pistol:
+				return
 			timer -= delta
 			if timer <= 0.0:
 				_pick_patrol()
 				_set_state(St.PATROL)
+		St.ASSAULT:
+			repath_t -= delta
+			if repath_t <= 0.0:
+				repath_t = 0.65
+				var post := world.siege.post_position
+				if global_position.distance_to(post) < 10.0:
+					post = player.global_position if not Game.is_hidden else world.siege.locker_position
+				_go_to(post)
+			_move_along(delta, sp.y)
+			_check_locker(delta, dist)
 		St.PATROL:
 			if _move_along(delta, sp.x):
 				wait_t += delta
@@ -708,7 +756,7 @@ func _physics_process(delta: float) -> void:
 			if _armed_pistol and seen and not Game.is_hidden and dist > 2.2 and dist < 30.0:
 				_shoot_cd -= delta
 				if _shoot_cd <= 0.0:
-					_shoot_cd = randf_range(1.30, 1.95)
+					_shoot_cd = randf_range(0.75, 1.05)
 					_fire_pistol_at_player()
 			# Pastikan penangkapan tidak menembus meja/tembok!
 			if seen and dist < 1.52 and (world == null or world.has_clear_walk_corridor(global_position, player.global_position, 0.15)):
@@ -740,7 +788,7 @@ func _physics_process(delta: float) -> void:
 		St.STUNNED:
 			velocity = Vector3.ZERO
 			_animate_rig(delta, 0.0)
-			face.modulate = Color(1, 1, 1) if int(Time.get_ticks_msec() / 120.0) % 2 == 0 else Color(0.4, 0.4, 0.4)
+			face.modulate = Color.WHITE if Game.reduce_flashing or int(Time.get_ticks_msec() / 120.0) % 2 == 0 else Color(0.4, 0.4, 0.4)
 			timer -= delta
 			if timer <= 0.0:
 				face.modulate = Color(0.9, 0.9, 0.9)

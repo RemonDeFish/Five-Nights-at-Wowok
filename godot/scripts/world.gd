@@ -21,6 +21,7 @@ const GRID_SIZE := Vector2i(142, 122) # mencakup X[-35.5..+35.5], Z[-30.5..+30.5
 var managed_by_main := false
 var player: Player
 var enemy: Enemy
+var siege: OfficeSiege
 var jokowi: Node3D
 var desk_phone: DeskPhone
 var room_acoustics: RoomAcoustics
@@ -635,6 +636,11 @@ func build(night: int) -> void:
 
 	if enemy and player:
 		enemy.setup(nav, patrol_ids, generator_nav_id, player, night, self)
+		if Game.is_fps_night(night):
+			siege = OfficeSiege.new()
+			siege.name = "OfficeSiege"
+			add_child(siege)
+			siege.setup(self)
 
 	_update_nearest_shadows()
 
@@ -701,7 +707,7 @@ func _process(delta: float) -> void:
 	else:
 		_set_beacon_visuals(0.0, 0.0)
 
-	var has_enemy := enemy != null and is_instance_valid(enemy) and enemy.is_inside_tree()
+	var has_enemy := enemy != null and is_instance_valid(enemy) and enemy.is_inside_tree() and enemy.visible
 	var enemy_pos := enemy.global_position if has_enemy else Vector3(1e5, 0.0, 1e5)
 	var has_player := player != null and is_instance_valid(player) and player.is_inside_tree()
 	var player_pos := player.global_position if has_player else Vector3(1e5, 0.0, 1e5)
@@ -909,7 +915,7 @@ func _spawn_pos_1991_props(pos_room: Node) -> void:
 		memo.add_child(memo_lbl)
 
 
-## Kotak amunisi 9mm cadangan yang tersebar di gedung khusus Night 5 (12 November 1991).
+## Cadangan 9mm di dalam pos yang dikepung.
 func _spawn_night5_ammo_pickups(active: bool) -> void:
 	var old := get_node_or_null("Night5AmmoPickups")
 	if old:
@@ -921,12 +927,9 @@ func _spawn_night5_ammo_pickups(active: bool) -> void:
 	add_child(holder)
 
 	var spots: Array[Vector3] = [
-		Vector3(24.5, 0.20, 21.8),   # Pos Sekuriti Tenggara
-		Vector3(0.0, 0.20, 14.2),    # Lobi Selatan / Ring
-		Vector3(-14.5, 0.20, 0.0),   # Koridor Barat
-		Vector3(14.5, 0.20, 0.0),    # Koridor Timur
-		Vector3(0.0, 0.20, -14.2),   # Utara / Pimpinan
-		Vector3(-26.5, 0.20, -19.5), # Dekat Ruang Server / Generator
+		Vector3(24.5, 0.12, 21.8), Vector3(28.1, 0.12, 21.8),
+		Vector3(22.5, 0.12, 15.3), Vector3(17.5, 0.12, 22.9),
+		Vector3(29.4, 0.12, 15.4), Vector3(32.2, 0.12, 20.1),
 	]
 	var box_mat := StandardMaterial3D.new()
 	box_mat.albedo_color = Color(0.24, 0.34, 0.20)

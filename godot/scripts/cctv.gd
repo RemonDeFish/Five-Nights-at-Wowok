@@ -27,12 +27,15 @@ var _flash_sfx: AudioStreamPlayer
 var _flash_light: SpotLight3D
 var _burst_tween: Tween
 var _scan_t := 0.0
+var _patrol_flash := 0.0
 var _last_zone_name := ""
 var _obj_panel_style: StyleBoxFlat
 
 
 func bind(w: World) -> void:
 	world = w
+	if world.siege:
+		idx = maxi(0, world.cams.find_custom(func(c: Dictionary) -> bool: return c.is_ring))
 	if sv and world and world.is_inside_tree():
 		sv.world_3d = world.get_world_3d()
 	if is_inside_tree():
@@ -250,8 +253,11 @@ func _on_toggle(open: bool) -> void:
 		_update_player_tracker()
 		_refresh_objective_ui()
 		_select(idx, true)
+		if _watching_patrol():
+			_patrol_flash = 1.8
 		_focus_active_btn.call_deferred()
 	else:
+		_patrol_flash = 0.0
 		_set_cctv_flash_active(false, false)
 		var f := get_viewport().gui_get_focus_owner()
 		if f:
@@ -286,8 +292,11 @@ func _select(i: int, burst: bool = true) -> void:
 		return
 	idx = i
 	var c: Dictionary = world.cams[i]
+	if not c.is_ring:
+		_patrol_flash = 0.0
 	cam.global_position = c.pos
 	cam.look_at(c.look, Vector3.UP)
+	_track_patrol()
 	name_label.text = "● REC [CRT-91]  " + String(c.name)
 	_update_enemy_alert()
 	if burst and visible:
@@ -316,7 +325,24 @@ func _update_enemy_alert() -> void:
 		var rc: Vector3 = c.get("room_center", Vector3.ZERO)
 		var he: Vector2 = c.get("half_extents", Vector2(10.0, 10.0))
 		in_feed = absf(ep.x - rc.x) <= he.x and absf(ep.z - rc.z) <= he.y
-	alert_label.text = "⚠ ADA WOWOK!" if in_feed else ""
+	var warning := "PRABOWO   [%s] SENTER" % Game.hint(&"flashlight") if world.siege else "⚠ ADA WOWOK!"
+	alert_label.text = warning if in_feed and world.enemy.visible else ""
+
+
+func _watching_patrol() -> bool:
+	return is_instance_valid(world) and world.siege != null and not world.siege.boss_active and idx < world.cams.size() and world.cams[idx].is_ring
+
+
+func _track_patrol() -> void:
+	if not _watching_patrol():
+		return
+	# CAM 4 switches between ceiling mounts ahead of the patrol at each turn.
+	var boss := world.enemy
+	var along := Vector3.RIGHT.rotated(Vector3.UP, -PI * 0.5 * boss.ring_leg)
+	var distance := (boss.patrol_corner - boss.global_position).dot(along)
+	var offset := maxf(0.0, floorf((distance - 2.0) / 6.0) * 6.0)
+	cam.global_position = boss.patrol_corner - along * offset + Vector3.UP * 3.0
+	cam.look_at(boss.global_position + Vector3.UP * 1.15, Vector3.UP)
 
 
 func _update_player_tracker() -> void:
@@ -342,10 +368,14 @@ func _process(delta: float) -> void:
 		if Game.cctv_flash_on or (_flash_light and _flash_light.visible):
 			_set_cctv_flash_active(false, false)
 		return
-	var want_flash := Game.camera_open and not Game.power_is_out and Input.is_action_pressed(&"flashlight")
+	_patrol_flash = maxf(0.0, _patrol_flash - delta)
+	if Input.is_action_pressed(&"flashlight"):
+		_patrol_flash = 0.0
+	var want_flash := Game.camera_open and not Game.power_is_out and (_patrol_flash > 0.0 or Input.is_action_pressed(&"flashlight"))
 	if want_flash != Game.cctv_flash_on or (_flash_light and _flash_light.visible != want_flash):
 		_set_cctv_flash_active(want_flash, true)
 	_update_player_tracker()
+	_track_patrol()
 	_scan_t -= delta
 	if _scan_t <= 0.0:
 		_scan_t = 0.25

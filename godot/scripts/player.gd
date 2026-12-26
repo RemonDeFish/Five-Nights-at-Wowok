@@ -100,6 +100,7 @@ var _recoil_tween: Tween
 var _gun_rest_pos := Vector3.ZERO
 var _gun_rest_rot := Vector3.ZERO
 var _gun_ads_pos := Vector3.ZERO
+var _muzzle_offset := Vector3.ZERO
 var _reloading := false
 var _reload_t := 0.0
 var _gun_recoil_kick := 0.0
@@ -113,6 +114,8 @@ func _ready() -> void:
 	_gun_rest_pos = gun.position
 	_gun_rest_rot = gun.rotation
 	_gun_ads_pos = Vector3(0.0, _gun_rest_pos.y + 0.055, _gun_rest_pos.z + 0.08)
+	if muzzle and gun:
+		_muzzle_offset = muzzle.position - gun.position
 	_light_base_pos = light.position
 	_light_base_rot = light.rotation
 	if flashlight_hand:
@@ -368,6 +371,8 @@ func _process(delta: float) -> void:
 			gun.position = gun.position.lerp(target_gun_pos + recoil_off, g_alpha)
 			var target_rot := _gun_rest_rot + Vector3(0.16 * _gun_recoil_kick + (-0.42 if _reloading else 0.0), 0.0, 0.25 if _reloading else 0.0)
 			gun.rotation = gun.rotation.lerp(target_rot, g_alpha)
+			if muzzle:
+				muzzle.position = gun.position + _muzzle_offset
 		muzzle.light_energy = maxf(0.0, muzzle.light_energy - delta * 40.0)
 		if flashlight_on:
 			Game.drain_battery(0.72 * delta)
@@ -508,7 +513,9 @@ func _update_handheld_and_shake(delta: float) -> void:
 func _look_at_killer(delta: float) -> void:
 	if not Game.caught_killer_pos.is_finite():
 		return
-	var target := Game.caught_killer_pos + Vector3(0, 1.72, 0)
+	var target := Game.caught_killer_pos
+	if Game.caught_killer_id not in [&"post", &"siege"]:
+		target.y += 1.72
 	var to := target - head.global_position
 	var flat := Vector2(to.x, to.z)
 	if flat.length() > 0.05:
@@ -719,7 +726,7 @@ func _start_reload() -> void:
 		return
 	if Game.ammo >= Game.PISTOL_MAG_SIZE or Game.ammo_reserve <= 0:
 		if Game.ammo_reserve <= 0 and Game.ammo == 0:
-			Game.toast.emit("Amunisi habis! Cari kotak peluru 9mm di gedung!")
+			Game.toast.emit("Amunisi habis! Cari kotak 9mm di dalam pos!")
 		return
 	_reloading = true
 	_reload_t = 1.05
@@ -737,7 +744,7 @@ func _finish_reload() -> void:
 
 
 func _spawn_player_tracer(from_pos: Vector3, to_pos: Vector3) -> void:
-	var parent := get_tree().current_scene
+	var parent := get_parent()
 	if parent == null:
 		return
 	var dist := from_pos.distance_to(to_pos)
@@ -773,7 +780,9 @@ func _fire() -> void:
 	Game.set_ammo(Game.ammo - 1)
 	gun_sfx.pitch_scale = randf_range(0.95, 1.06)
 	gun_sfx.play()
-	muzzle.light_energy = 7.0
+	if muzzle and gun:
+		muzzle.position = gun.position + _muzzle_offset
+	muzzle.light_energy = 0.0 if Game.reduce_flashing else 7.0
 	_gun_recoil_kick = 0.65 if (_zooming and is_n5) else 1.0
 	add_trauma(0.18 if (_zooming and is_n5) else 0.30)
 	Game.add_noise(global_position, 42.0)
@@ -790,7 +799,11 @@ func _fire() -> void:
 	var tracer_start := muzzle.global_position if muzzle else (from + (-cam.global_transform.basis.z) * 0.5)
 	_spawn_player_tracer(tracer_start, end_pos)
 
-	if hit and hit.collider is Enemy:
+	if hit and is_n5 and hit.collider is SiegeSoldier:
+		(hit.collider as SiegeSoldier).take_shot(hit.position)
+		if hitmarker_sfx:
+			hitmarker_sfx.play()
+	elif hit and hit.collider is Enemy:
 		var enemy_hit := hit.collider as Enemy
 		if is_n5:
 			var hit_pos: Vector3 = hit.position
@@ -803,5 +816,7 @@ func _fire() -> void:
 		else:
 			enemy_hit.stun()
 			Game.toast.emit("Kena! Wowok terhuyung!")
+	elif hit and is_n5:
+		Game.round_impact.emit(hit.collider, hit.position, hit.normal, false)
 	if is_n5 and Game.ammo == 0 and Game.ammo_reserve > 0:
 		_start_reload()

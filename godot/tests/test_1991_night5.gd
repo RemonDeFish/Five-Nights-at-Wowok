@@ -63,6 +63,9 @@ func _run() -> void:
 	_check(game.ammo_reserve == 48, "Pickup amunisi menambah peluru cadangan")
 
 	enemy.take_gunshot_damage(40.0, false)
+	_check(game.boss_hp == game.boss_max_hp, "Patroli Prabowo tidak dapat dilewati dengan menembaknya lebih awal")
+	enemy.assault_office()
+	enemy.take_gunshot_damage(40.0, false)
 	_check(is_equal_approx(game.boss_hp, 200.0), "Tembakan pemain mengurangi HP Bos Prabowo (200/240)")
 
 	enemy.take_gunshot_damage(200.0, true)

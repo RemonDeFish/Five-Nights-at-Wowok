@@ -37,6 +37,7 @@ signal phone_transcript_changed(text: String)
 signal player_hp_changed(hp: float, max_hp: float, damaged: bool)
 signal boss_hp_changed(hp: float, max_hp: float, active: bool)
 signal hitmarker_triggered(is_kill: bool)
+signal round_impact(surface: Node3D, point: Vector3, normal: Vector3, hostile: bool)
 signal weapon_state_changed(mag: int, mag_max: int, reserve: int, reloading: bool)
 
 enum S { MENU, PLAYING, DEAD, WON }
@@ -185,7 +186,9 @@ func _register_inputs() -> void:
 	_key(&"easter_egg", KEY_K)
 	_key(&"cam_prev", KEY_Q); _btn(&"cam_prev", JOY_BUTTON_LEFT_SHOULDER)
 	_key(&"cam_next", KEY_R); _btn(&"cam_next", JOY_BUTTON_RIGHT_SHOULDER)
-	_key(&"reload", KEY_R); _btn(&"reload", JOY_BUTTON_X)
+	_key(&"reload", KEY_R); _btn(&"reload", JOY_BUTTON_RIGHT_STICK)
+	_key(&"shutter_west", KEY_Z); _btn(&"shutter_west", JOY_BUTTON_LEFT_SHOULDER)
+	_key(&"shutter_north", KEY_X); _btn(&"shutter_north", JOY_BUTTON_RIGHT_SHOULDER)
 	_key(&"pager_check", KEY_TAB); _key(&"pager_check", KEY_T); _btn(&"pager_check", JOY_BUTTON_BACK)
 
 
@@ -193,7 +196,7 @@ func _register_inputs() -> void:
 func hint(action: StringName) -> String:
 	for e in InputMap.action_get_events(action):
 		if using_pad and e is InputEventJoypadButton:
-			var names := {0: "A", 1: "B", 2: "X", 3: "Y", 4: "Back", 6: "Start", 7: "L3", 9: "LB", 10: "RB"}
+			var names := {0: "A", 1: "B", 2: "X", 3: "Y", 4: "Back", 6: "Start", 7: "L3", 8: "R3", 9: "LB", 10: "RB"}
 			return names.get(e.button_index, "Btn%d" % e.button_index)
 		if not using_pad and e is InputEventKey:
 			return OS.get_keycode_string(e.physical_keycode)
@@ -238,7 +241,7 @@ func get_night_lore_tag(n: int = -1) -> String:
 		2: return "ARSIP SHIFT MALAM â€¢ JAM MALAM BERLAKU"
 		3: return "ARSIP SHIFT MALAM â€¢ SINYAL TERGANGGU"
 		4: return "ARSIP SHIFT MALAM â€¢ H-1 INSIDEN"
-		5: return "KLIMAKS 12 NOVEMBER 1991 â€¢ KONTAK SENJATA"
+		5: return "PENGEPUNGAN POS SEKURITI"
 		_: return "EPILOG 13 NOVEMBER 1991 â€¢ PASCA-INSIDEN"
 
 
@@ -287,7 +290,7 @@ func start_night(n: int) -> void:
 	_last_obj_q = -1.0
 	_obj_cycle = 0
 	_briefing_timer = 4.0
-	_briefing_sent = false
+	_briefing_sent = is_fps_night() # Night 5 opens with the siege briefing.
 	phone_ringing = false
 	phone_is_objective = false
 	phone_in_call = false
@@ -377,7 +380,7 @@ func _process(delta: float) -> void:
 			generator_changed.emit(gen_cooldown, generator_sabotaged)
 
 	# Objektif malam berkala (jika gagal dipenuhi sebelum countdown habis -> entitas Jokowi berlari mengejar!)
-	if not objective_failed_flag:
+	if not is_fps_night() and not objective_failed_flag:
 		if objective_active:
 			objective_timer = maxf(0.0, objective_timer - delta)
 			var oq := ceilf(objective_timer)

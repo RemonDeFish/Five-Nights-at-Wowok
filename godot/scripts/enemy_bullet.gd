@@ -1,6 +1,6 @@
 extends Node3D
 class_name EnemyBullet
-## Peluru / tracer fisik pistol Prabowo pada Night 5 (12 November 1991).
+## Peluru fisik pasukan dan pistol Prabowo pada Night 5 (12 November 1991).
 ## Bergerak melesat di udara agar bisa di-dodge ke samping atau ditahan tembok/pilar/pintu.
 
 const SPEED := 24.5
@@ -9,6 +9,8 @@ const MAX_LIFE := 3.0
 
 var dir := Vector3.FORWARD
 var shooter_pos := Vector3.ZERO
+var damage := DAMAGE
+var source: StringName = &"wowok"
 var _life := MAX_LIFE
 var _exclude_rids: Array[RID] = []
 
@@ -33,6 +35,8 @@ func _ready() -> void:
 	tracer.material_override = mat
 	add_child(tracer)
 
+	if Game.reduce_flashing:
+		return
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1.0, 0.65, 0.22)
 	glow.light_energy = 1.8
@@ -58,16 +62,18 @@ func _physics_process(delta: float) -> void:
 	if hit:
 		if hit.collider is Player:
 			if not Game.is_hidden:
-				Game.damage_player(DAMAGE, shooter_pos, &"wowok")
+				Game.damage_player(damage, shooter_pos, source)
 		else:
-			_spawn_impact_spark(hit.position)
+			Game.round_impact.emit(hit.collider, hit.position, hit.normal, true)
+			if not Game.reduce_flashing:
+				_spawn_impact_spark(hit.position)
 		queue_free()
 		return
 	global_position = next_pos
 
 
 func _spawn_impact_spark(pos: Vector3) -> void:
-	var parent := get_tree().current_scene
+	var parent := get_parent()
 	if parent == null:
 		return
 	var spark := OmniLight3D.new()

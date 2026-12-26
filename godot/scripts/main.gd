@@ -8,6 +8,8 @@ const CCTV_SCENE := preload("res://scenes/cctv.tscn")
 const MENU_BG := "res://assets/img/wowok_menu.jpg"
 const MENU_FLICKER_BG := "res://assets/img/jokowi_menu_flicker.jpg"
 const KILLER_DEATH_INFO := {
+	&"siege": {"name": "TEMBAKAN SILANG", "tip": "TUTUP SATU PINTU DAN BIDIK KEPALA TENTARA DI SISI LAIN.", "poster": "res://assets/img/wowok_menu.jpg"},
+	&"post": {"name": "MONITOR HANCUR", "tip": "UTAMAKAN ANCAMAN BERTANDA CRT.", "poster": "res://assets/img/wowok_menu.jpg"},
 	&"wowok": {"name": "PRABOWO", "tip": "JAGA JARAK.", "poster": "res://assets/img/wowok_menu.jpg"},
 	&"jokowi": {"name": "JOKOWI", "tip": "SELESAIKAN OBJEKTIF.", "poster": "res://assets/img/jokowi_death_poster.jpg"},
 }
@@ -263,6 +265,8 @@ func start_night(n: int) -> void:
 	Game.night = clampi(n, 1, Game.MAX_NIGHT)
 	world = WORLD_SCENE.instantiate() as World
 	world.managed_by_main = true
+	if Game.is_fps_night():
+		world.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(world)
 	world.build(Game.night)
 
@@ -291,7 +295,8 @@ func _night_intro(n: int) -> void:
 	var date_line := Game.get_night_date_full(n)
 	var lore_line := Game.get_night_lore_tag(n)
 	if n == Game.MAX_MAIN_NIGHT:
-		l.text = "MALAM 5 • %s\n12:00 AM\n%s\n[PISTOL DINAS 1991 AKTIF • KLIK KIRI TEMBAK • R RELOAD]" % [date_line, lore_line]
+		l.text = "MALAM 5   /   %s\n%s\n\nLindungi monitor CRT sampai 06.00 atau kalahkan Prabowo.\n[%s] Pintu barat     [%s] Pintu utara\nPrabowo masuk setelah tentara terakhir tumbang." % [
+			date_line, lore_line, Game.hint(&"shutter_west"), Game.hint(&"shutter_north")]
 	elif n >= Game.SECRET_NIGHT:
 		l.text = "MALAM 6 • %s\n12:00 AM\n%s" % [date_line, lore_line]
 	else:
@@ -299,13 +304,13 @@ func _night_intro(n: int) -> void:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	l.add_theme_font_size_override("font_size", 58 if n == Game.MAX_MAIN_NIGHT else 68)
+	l.add_theme_font_size_override("font_size", 39 if n == Game.MAX_MAIN_NIGHT else 68)
 	if n >= Game.MAX_MAIN_NIGHT:
 		l.add_theme_color_override("font_color", Color(1.0, 0.28, 0.24))
 	l.theme = ui.ui_theme
 	bg.add_child(l)
 	var t := create_tween()
-	t.tween_interval(2.6 if n == Game.MAX_MAIN_NIGHT else 2.1)
+	t.tween_interval(3.6 if n == Game.MAX_MAIN_NIGHT else 2.1)
 	t.tween_property(bg, "modulate:a", 0.0, 0.9)
 	t.tween_callback(func() -> void:
 		if is_instance_valid(intro_layer):
@@ -374,6 +379,15 @@ func _on_caught() -> void:
 	scare_layer = CanvasLayer.new()
 	scare_layer.layer = 40
 	add_child(scare_layer)
+
+	if Game.caught_killer_id in [&"post", &"siege"]:
+		# A short loss cue keeps repeated attempts quick.
+		power_sfx.stream = preload("res://assets/audio/sfx/power_down.mp3")
+		power_sfx.play()
+		await get_tree().create_timer(0.75).timeout
+		if my == _death_seq and is_inside_tree():
+			_show_retry()
+		return
 
 	var is_jokowi := (Game.caught_killer_id == &"jokowi")
 	if is_jokowi:
@@ -473,6 +487,10 @@ func _on_caught() -> void:
 	if my != _death_seq or not is_inside_tree():
 		return
 	t.kill()
+	_show_retry()
+
+
+func _show_retry() -> void:
 	if is_instance_valid(scare_layer):
 		scare_layer.queue_free()
 	var items := [

@@ -54,11 +54,13 @@ var _crosshair_lines: Array[ColorRect] = []
 var _hitmarker_root: Control
 var _hitmarker_timer := 0.0
 var _boss_panel: PanelContainer
+var _siege: OfficeSiege
 var _boss_bar: ProgressBar
 var _boss_label: Label
 var _weapon_panel: PanelContainer
 var _weapon_ammo_label: Label
 var _weapon_hint_label: Label
+var _pad_hints := false
 var _low_hp_label: Label
 var _crosshair_spread := 0.0
 
@@ -67,6 +69,21 @@ func bind(p: Player) -> void:
 	player = p
 	if p:
 		p.prompt_changed.connect(func(t: String) -> void: prompt_label.text = t)
+		var world := p.get_parent() as World
+		if world and world.siege:
+			_siege = world.siege
+			var strip := preload("res://scripts/siege_hud.gd").new()
+			strip.siege = world.siege
+			strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_fps_layer.add_child(strip)
+			strip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			# The ordinary SafeMargin group is hidden in bodycam mode.
+			var messages := prompt_label.get_parent() as VBoxContainer
+			messages.reparent(_fps_layer, false)
+			messages.offset_bottom = -155
+			messages.offset_top = -240
+			prompt_label.add_theme_font_size_override("font_size", 22)
+			toast_label.add_theme_font_size_override("font_size", 20)
 
 
 func _ready() -> void:
@@ -524,8 +541,8 @@ func _build_night5_fps_hud() -> void:
 	_boss_panel.anchor_bottom = 0.0
 	_boss_panel.offset_left = -260.0
 	_boss_panel.offset_right = 260.0
-	_boss_panel.offset_top = 56.0
-	_boss_panel.offset_bottom = 114.0
+	_boss_panel.offset_top = 126.0
+	_boss_panel.offset_bottom = 184.0
 	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bs := StyleBoxFlat.new()
 	bs.bg_color = Color(0.05, 0.02, 0.02, 0.78)
@@ -568,7 +585,7 @@ func _build_night5_fps_hud() -> void:
 	_weapon_panel.anchor_right = 1.0
 	_weapon_panel.anchor_top = 1.0
 	_weapon_panel.anchor_bottom = 1.0
-	_weapon_panel.offset_left = -280.0
+	_weapon_panel.offset_left = -368.0
 	_weapon_panel.offset_right = -36.0
 	_weapon_panel.offset_top = -124.0
 	_weapon_panel.offset_bottom = -46.0
@@ -597,9 +614,8 @@ func _build_night5_fps_hud() -> void:
 	wv.add_child(_weapon_ammo_label)
 
 	_weapon_hint_label = Label.new()
-	_weapon_hint_label.text = "PISTOL DINAS 9MM • [LMB] TEMBAK • [RMB] ADS • [R] RELOAD"
 	_weapon_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_weapon_hint_label.add_theme_font_size_override("font_size", 11)
+	_weapon_hint_label.add_theme_font_size_override("font_size", 15)
 	_weapon_hint_label.add_theme_color_override("font_color", Color(0.76, 0.82, 0.72, 0.9))
 	wv.add_child(_weapon_hint_label)
 
@@ -631,6 +647,9 @@ func _update_fps_hud(delta: float) -> void:
 	_fps_layer.visible = show_fps
 	if not show_fps:
 		return
+	_boss_panel.visible = is_instance_valid(_siege) and _siege.boss_active
+	if _pad_hints != Game.using_pad:
+		_update_weapon_hint()
 
 	if _hitmarker_timer > 0.0:
 		_hitmarker_timer = maxf(0.0, _hitmarker_timer - delta)
@@ -658,12 +677,12 @@ func _update_fps_hud(delta: float) -> void:
 		_crosshair_lines[3].size = Vector2(len_px, thick)
 
 	if _low_hp_label and _low_hp_label.visible:
-		_low_hp_label.modulate.a = 0.55 + 0.45 * sin(_blink_t * 7.5)
+		_low_hp_label.modulate.a = 1.0 if Game.reduce_flashing else 0.55 + 0.45 * sin(_blink_t * 7.5)
 
 
 func _on_boss_hp_changed(hp: float, max_hp: float, active: bool) -> void:
 	if _boss_panel:
-		_boss_panel.visible = active and Game.is_fps_night()
+		_boss_panel.visible = active and is_instance_valid(_siege) and _siege.boss_active
 	if _boss_bar:
 		_boss_bar.max_value = maxf(1.0, max_hp)
 		_boss_bar.value = hp
@@ -686,10 +705,17 @@ func _on_weapon_state_changed(mag: int, _mag_max: int, reserve: int, reloading: 
 		_weapon_ammo_label.text = "%02d / %02d" % [mag, reserve]
 		var col := Color(1.0, 0.28, 0.24) if mag <= 3 else Color(0.95, 0.96, 0.86)
 		_weapon_ammo_label.add_theme_color_override("font_color", col)
-	if mag == 0 and reserve > 0 and not reloading and _weapon_hint_label:
-		_weapon_hint_label.text = "MAGAZIN KOSONG — TEKAN [R] UNTUK RELOAD!"
-	elif _weapon_hint_label:
-		_weapon_hint_label.text = "PISTOL DINAS 9MM • [LMB] TEMBAK • [RMB] ADS • [R] RELOAD"
+	_update_weapon_hint()
+
+
+func _update_weapon_hint() -> void:
+	_pad_hints = Game.using_pad
+	var reload_key := Game.hint(&"reload")
+	if Game.ammo == 0 and Game.ammo_reserve > 0 and not Game.weapon_reloading:
+		_weapon_hint_label.text = "MAGAZIN KOSONG  [%s] ISI" % reload_key
+	else:
+		var controls := "[RT] TEMBAK  [LT] BIDIK" if _pad_hints else "[LMB] TEMBAK  [RMB] BIDIK"
+		_weapon_hint_label.text = "%s  [%s] ISI" % [controls, reload_key]
 
 
 func _on_hitmarker(is_kill: bool) -> void:

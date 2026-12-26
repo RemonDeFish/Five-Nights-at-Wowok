@@ -13,6 +13,7 @@ const OPEN_LIFT := 2.65
 @export var custom_model: PackedScene
 
 var closed := false
+var cooling_down := false
 var _col: CollisionShape3D
 var _visual: Node3D
 var _closed_vis_y := 0.0
@@ -168,6 +169,8 @@ func _refresh_gen_visual() -> void:
 func prompt_text() -> String:
 	match kind:
 		Kind.DOOR:
+			if cooling_down:
+				return "Motor pintu terlalu panas!"
 			return "Buka pintu sekuriti" if closed else "Tutup pintu sekuriti (boros daya)"
 		Kind.LOCKER:
 			return "Sembunyi di loker (tahan napas terbatas)"
@@ -224,7 +227,7 @@ func interact(player: Player) -> void:
 
 
 func set_closed(c: bool) -> void:
-	if c == closed or kind != Kind.DOOR:
+	if c == closed or kind != Kind.DOOR or (c and cooling_down):
 		return
 	closed = c
 	collision_layer = 3 if c else 2
